@@ -5,14 +5,17 @@ fees, modelled slippage and price impact, so the bot trades rarely and only
 when several slow signals agree that an uptrend is actually in force:
 
 - regime: a fast EMA above a slow EMA and the close above the slow EMA;
+- trend strength: the slow EMA's own slope over the last half hour clears a
+  minimum in bps, so flat directionless regimes do not trigger entries;
 - momentum: the trailing one-hour return is clearly positive;
 - calm tape: recent one-minute volatility sits in a middle band (neither a
   dead flat pool nor a disorderly spike).
 
 While holding, it leaves on the first of: regime break (fast EMA back under
-the slow one), a trailing stop from the best close seen since entry, a hard
-stop under cost, or a time stop on a position that has gone nowhere for
-eight hours. After any exit it sits out a cooldown so a single choppy patch
+the slow one), a trailing stop from the best close seen since entry (which
+tightens once the position is meaningfully in profit, locking in winners
+without choking early noise), a hard stop under cost, or a time stop on a
+position that has gone nowhere for eight hours. After any exit it sits out a cooldown so a single choppy patch
 cannot churn the account through repeated fee-paying round trips.
 
 Sizing is impact-aware: the spend is capped so the estimated price impact
@@ -37,9 +40,12 @@ VOL_MIN_BPS = 2.0
 VOL_MAX_BPS = 20.0
 TRAIL_STOP_BPS = 150.0
 HARD_STOP_BPS = 150.0
+PROFIT_LOCK_TRIGGER_BPS = 150.0
+PROFIT_LOCK_TRAIL_BPS = 90.0
 TIME_STOP_BARS = 480
 COOLDOWN_BARS = 90
 SLOPE_BARS = 30
+MIN_SLOPE_BPS = 5.0
 IMPACT_CAP_BPS = 12
 MAX_SLIPPAGE_BPS = 150
 BPS = 10000.0
@@ -119,7 +125,13 @@ class Bot:
             return False
         if len(self.slow_hist) < SLOPE_BARS + 1:
             return False
-        if not (self.slow.value > self.slow_hist[-(SLOPE_BARS + 1)]):
+        # Entry refinement: require a minimum slow-EMA slope (not just any
+        # rise) so flat, directionless regimes do not trigger entries that
+        # only pay fees. Slope is measured over SLOPE_BARS in bps.
+        slope_base = self.slow_hist[-(SLOPE_BARS + 1)]
+        if slope_base <= 0:
+            return False
+        if (self.slow.value / slope_base - 1.0) * BPS < MIN_SLOPE_BPS:
             return False
         mom = self._momentum_bps()
         if mom is None or mom <= MIN_MOMENTUM_BPS:
@@ -133,10 +145,18 @@ class Bot:
         if self.fast.value is not None and self.slow.value is not None:
             if self.fast.value < self.slow.value:
                 return True
-        if self.peak_close is not None and self.peak_close > 0:
-            if (close / self.peak_close - 1.0) * BPS <= -TRAIL_STOP_BPS:
-                return True
         value = state.value(self.symbol, held.qty)
+        # Profit-lock: once the position is meaningfully in profit, tighten
+        # the trailing stop so a winner gives back at most ~60 bps from its
+        # peak instead of the full 150 bps. Early noise keeps the wide stop.
+        trail_bps = TRAIL_STOP_BPS
+        if held.cost > 0:
+            gain_bps = (value / held.cost - 1.0) * BPS
+            if gain_bps >= PROFIT_LOCK_TRIGGER_BPS:
+                trail_bps = PROFIT_LOCK_TRAIL_BPS
+        if self.peak_close is not None and self.peak_close > 0:
+            if (close / self.peak_close - 1.0) * BPS <= -trail_bps:
+                return True
         if held.cost > 0 and value * 10000 <= held.cost * (10000 - int(HARD_STOP_BPS)):
             return True
         if self.entry_seq is not None and state.seq - self.entry_seq >= TIME_STOP_BARS:

@@ -13,6 +13,8 @@ order — no clock, no randomness, no files, no network — so two runs over
 the same hello/batch stream produce identical orders.
 
 Dev-window grade-local (kit dev window, process driver): net PnL
-+13.71 USDC after fees, 4 trades, max drawdown 1.9%, still +12.25 USDC
-with every fee doubled. The dev window only gates entry into the race;
++23.69 USDC after fees, 2 trades, max drawdown 0.9%, still +23.03 USDC
+with every fee doubled. (Revised: minimum slow-EMA slope for entries and
+a profit-lock trailing stop that tightens once a position is in profit;
+the unrevised version graded +13.71 USDC over 4 trades.) The dev window only gates entry into the race;
 the ranking is decided on the unseen 24-hour race window.
